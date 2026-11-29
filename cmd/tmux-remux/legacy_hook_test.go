@@ -150,6 +150,38 @@ func TestRemoveLegacyHookIdempotent(t *testing.T) {
 	}
 }
 
+func TestRemoveLegacyHookRefusesLaterSessionStartConfig(t *testing.T) {
+	const userTail = "[tui]\ntheme = \"x\"\n\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"user-hook\"\n"
+	const userGroup = "[[hooks.SessionStart]]\nmatcher = \"clear\"\n\n"
+	for name, content := range map[string]string{
+		"later hooks after other table": "a = 1\n" + legacyBlock("/x") + userTail,
+		"earlier user group":            "a = 1\n" + userGroup + legacyBlock("/x") + userTail,
+		"quoted array header":           "a = 1\n" + legacyBlock("/x") + "[[hooks.\"SessionStart\".hooks]]\ncommand = \"c\"\n",
+		"quoted sub-table":              "a = 1\n" + legacyBlock("/x") + "[hooks.\"SessionStart\".hooks.env]\nA = \"1\"\n",
+		"sub-table after other table":   "a = 1\n" + legacyBlock("/x") + "[tui]\n[hooks.SessionStart.hooks.env]\nA=\"1\"\n",
+		"escaped key after other table": "a = 1\n" + legacyBlock("/x") + "[tui]\n[hooks.\"Session\\u0053tart\".hooks.env]\nA=\"1\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, content)
+			if err := runRemoveLegacyHook(path, &bytes.Buffer{}); err == nil {
+				t.Fatal("want error when later config targets the removed hook")
+			}
+			if got := readFile(t, path); got != content {
+				t.Errorf("file changed: %q", got)
+			}
+		})
+	}
+}
+
+func TestRemoveLegacyHookKeepsUnrelatedLaterTables(t *testing.T) {
+	const before, tail = "a = 1\n", "\n[tui]\ntheme = \"x\"\n\n[mcp_servers.a]\ncommand = \"b\"\n"
+	path := writeConfig(t, before+legacyBlock("/x")+tail)
+	removeLegacy(t, path)
+	if got := readFile(t, path); got != before+tail {
+		t.Errorf("got %q, want %q", got, before+tail)
+	}
+}
+
 func TestRemoveLegacyHookRefusesAttachedTail(t *testing.T) {
 	for name, tail := range map[string]string{
 		"trailing key":             "statusMessage = \"stamping\"\n",

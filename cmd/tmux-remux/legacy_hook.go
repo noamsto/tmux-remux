@@ -83,21 +83,32 @@ func runRemoveLegacyHook(path string, w io.Writer) error {
 	return nil
 }
 
-// endsCleanly reports whether deleting the block cannot reattach what follows
-// to the previous table. Blank lines and comments do not end a TOML table, so
-// the first meaningful line decides: a key would join the previous table, and
-// a SessionStart header is a sibling or sub-table of the removed block.
+// endsCleanly reports whether deleting the block is safe given what follows.
+// Blank lines and comments do not end a TOML table, so the first meaningful
+// line must be EOF or a header: a key would join the previous table. Beyond
+// that, any later hooks.SessionStart.* header attaches to the most recent
+// [[hooks.SessionStart]] element, which is the removed block, so deleting it
+// would move that config elsewhere. Every remaining header is therefore
+// checked, and one containing a backslash is refused because escaped keys
+// cannot be judged by string comparison.
 func endsCleanly(rest string) bool {
+	seenHeader := false
 	for line := range strings.Lines(rest) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if !strings.HasPrefix(line, "[") {
+			if !seenHeader {
+				return false
+			}
+			continue
+		}
+		seenHeader = true
+		header := strings.NewReplacer("[", "", "]", "", `"`, "", "'", "", " ", "", "\t", "").Replace(line)
+		if strings.Contains(header, "SessionStart") || strings.Contains(line, `\`) {
 			return false
 		}
-		header := strings.NewReplacer("[", "", "]", "", `"`, "", "'", "", " ", "", "\t", "").Replace(line)
-		return !strings.Contains(header, "SessionStart")
 	}
 	return true
 }
@@ -113,6 +124,10 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return err
 	}
