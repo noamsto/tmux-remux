@@ -69,6 +69,15 @@ func TestRemoveLegacyHookRemovesExactBlock(t *testing.T) {
 	}
 }
 
+func TestRemoveLegacyHookKeepsCommentedTail(t *testing.T) {
+	const before, after = "model = \"gpt\"\n", "\n# c\n[tui]\ntheme = \"x\"\n"
+	path := writeConfig(t, before+legacyBlock("/x")+after)
+	removeLegacy(t, path)
+	if got := readFile(t, path); got != before+after {
+		t.Errorf("got %q, want %q", got, before+after)
+	}
+}
+
 func TestRemoveLegacyHookBlockOnlyFile(t *testing.T) {
 	path := writeConfig(t, legacyBlock("/x"))
 	removeLegacy(t, path)
@@ -143,8 +152,13 @@ func TestRemoveLegacyHookIdempotent(t *testing.T) {
 
 func TestRemoveLegacyHookRefusesAttachedTail(t *testing.T) {
 	for name, tail := range map[string]string{
-		"trailing key":  "statusMessage = \"stamping\"\n",
-		"sibling hooks": "[[hooks.SessionStart.hooks]]\ntype = \"command\"\n",
+		"trailing key":             "statusMessage = \"stamping\"\n",
+		"sibling hooks":            "[[hooks.SessionStart.hooks]]\ntype = \"command\"\n",
+		"blank then sibling hooks": "\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\n",
+		"comment then key":         "# c\nstatusMessage = \"s\"\n",
+		"blank then key":           "\nmodel = \"o3\"\n",
+		"sub-table":                "[hooks.SessionStart.hooks.env]\nA = \"1\"\n",
+		"quoted spaced header":     "[[ \"hooks\".SessionStart.hooks ]]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := "a = 1\n" + legacyBlock("/x") + tail

@@ -83,16 +83,23 @@ func runRemoveLegacyHook(path string, w io.Writer) error {
 	return nil
 }
 
-// endsCleanly reports whether rest starts a fresh TOML region, so deleting the
-// block cannot reattach a trailing key or sibling hook to the previous table.
+// endsCleanly reports whether deleting the block cannot reattach what follows
+// to the previous table. Blank lines and comments do not end a TOML table, so
+// the first meaningful line decides: a key would join the previous table, and
+// a SessionStart header is a sibling or sub-table of the removed block.
 func endsCleanly(rest string) bool {
-	switch {
-	case rest == "", rest[0] == '\n', rest[0] == '#':
-		return true
-	case rest[0] == '[':
-		return !strings.HasPrefix(rest, "[[hooks.SessionStart.hooks]]")
+	for line := range strings.Lines(rest) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, "[") {
+			return false
+		}
+		header := strings.NewReplacer("[", "", "]", "", `"`, "", "'", "", " ", "", "\t", "").Replace(line)
+		return !strings.Contains(header, "SessionStart")
 	}
-	return false
+	return true
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
