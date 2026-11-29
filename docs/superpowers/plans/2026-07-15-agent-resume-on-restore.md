@@ -1,10 +1,12 @@
 # Agent resume-on-restore Implementation Plan
 
+> Historical. Names below were rewritten from the original installer's command, package and function names (superseded by hookyard, #228).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stamp `@remux_relaunch` on agent panes (Claude/Codex/Cursor) at session start so tmux-remux restores the exact prior session instead of a bare shell.
 
-**Architecture:** One generic `tmux-remux relaunch-stamp` subcommand reads a hook's stdin JSON, substitutes the `session_id` into a per-agent resume template, and stamps the pane option via a new `internal/tmux` write path. A `tmux-remux install-hook` subcommand wires the hook into each agent's native config (Codex = `config.toml` append; Cursor = `hooks.json` merge). Claude ships as an installable Claude Code plugin.
+**Architecture:** One generic `tmux-remux relaunch-stamp` subcommand reads a hook's stdin JSON, substitutes the `session_id` into a per-agent resume template, and stamps the pane option via a new `internal/tmux` write path. A `tmux-remux hook-installer` subcommand wires the hook into each agent's native config (Codex = `config.toml` append; Cursor = `hooks.json` merge). Claude ships as an installable Claude Code plugin.
 
 **Tech Stack:** Go 1.25.5, cobra CLI, pure-Go (no CGO). Tests are standard `go test`.
 
@@ -341,24 +343,24 @@ git commit -m "feat: relaunch-stamp subcommand for Claude/Codex resume-on-restor
 
 ---
 
-### Task 3: `install-hook codex` (config.toml append)
+### Task 3: `hook-installer codex` (config.toml append)
 
 **Files:**
-- Create: `internal/agenthook/codex.go`
-- Create: `internal/agenthook/codex_test.go`
+- Create: `internal/hookinstall/codex.go`
+- Create: `internal/hookinstall/codex_test.go`
 - Create: `cmd/tmux-remux/install_hook.go`
 - Create: `cmd/tmux-remux/install_hook_test.go`
 - Modify: `cmd/tmux-remux/main.go` (register `newInstallHookCmd()`)
 
 **Interfaces:**
-- Produces: `agenthook.InstallCodex(path, binary string) (changed bool, err error)`; `newInstallHookCmd() *cobra.Command`; `runInstallHook(agent, self, home string, w io.Writer) error`.
+- Produces: `hookinstall.WireCodex(path, binary string) (changed bool, err error)`; `newInstallHookCmd() *cobra.Command`; `runInstallHook(agent, self, home string, w io.Writer) error`.
 
-- [ ] **Step 1: Write the failing test for `InstallCodex`**
+- [ ] **Step 1: Write the failing test for `WireCodex`**
 
-Create `internal/agenthook/codex_test.go`:
+Create `internal/hookinstall/codex_test.go`:
 
 ```go
-package agenthook
+package hookinstall
 
 import (
 	"os"
@@ -367,9 +369,9 @@ import (
 	"testing"
 )
 
-func TestInstallCodexCreatesFileWithBlock(t *testing.T) {
+func TestWireCodexCreatesFileWithBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".codex", "config.toml")
-	changed, err := InstallCodex(path, "/usr/bin/tmux-remux")
+	changed, err := WireCodex(path, "/usr/bin/tmux-remux")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,12 +388,12 @@ func TestInstallCodexCreatesFileWithBlock(t *testing.T) {
 	}
 }
 
-func TestInstallCodexPreservesExistingContent(t *testing.T) {
+func TestWireCodexPreservesExistingContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte("model = \"gpt\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := InstallCodex(path, "/x")
+	changed, err := WireCodex(path, "/x")
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
@@ -401,13 +403,13 @@ func TestInstallCodexPreservesExistingContent(t *testing.T) {
 	}
 }
 
-func TestInstallCodexIdempotent(t *testing.T) {
+func TestWireCodexIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if _, err := InstallCodex(path, "/x"); err != nil {
+	if _, err := WireCodex(path, "/x"); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := os.ReadFile(path)
-	changed, err := InstallCodex(path, "/x")
+	changed, err := WireCodex(path, "/x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,18 +425,18 @@ func TestInstallCodexIdempotent(t *testing.T) {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `go test ./internal/agenthook/ -run TestInstallCodex -v`
-Expected: FAIL — package/`InstallCodex` undefined.
+Run: `go test ./internal/hookinstall/ -run TestWireCodex -v`
+Expected: FAIL — package/`WireCodex` undefined.
 
-- [ ] **Step 3: Write `InstallCodex`**
+- [ ] **Step 3: Write `WireCodex`**
 
-Create `internal/agenthook/codex.go`:
+Create `internal/hookinstall/codex.go`:
 
 ```go
-// Package agenthook wires agent CLI start hooks to tmux-remux relaunch-stamp so
+// Package hookinstall wires agent CLI start hooks to tmux-remux relaunch-stamp so
 // panes restore their exact prior session. Each installer is idempotent and
 // preserves the user's existing config.
-package agenthook
+package hookinstall
 
 import (
 	"fmt"
@@ -448,11 +450,11 @@ import (
 // than own a file — matching lazytmux's proven approach.
 const codexMarker = "# tmux-remux-managed: codex resume-on-restore SessionStart hook"
 
-// InstallCodex idempotently appends a SessionStart hook block to the Codex
+// WireCodex idempotently appends a SessionStart hook block to the Codex
 // config at path, wiring `<binary> relaunch-stamp --agent codex`. Creates the
 // file if absent, never rewrites existing content, no-ops (changed=false) when
 // the marker is already present. binary should be an absolute path.
-func InstallCodex(path, binary string) (changed bool, err error) {
+func WireCodex(path, binary string) (changed bool, err error) {
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
@@ -490,7 +492,7 @@ timeout = 30
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `go test ./internal/agenthook/ -run TestInstallCodex -v`
+Run: `go test ./internal/hookinstall/ -run TestWireCodex -v`
 Expected: PASS (all 3).
 
 - [ ] **Step 5: Write the failing test for the command**
@@ -566,7 +568,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/noamsto/tmux-remux/internal/agenthook"
+	"github.com/noamsto/tmux-remux/internal/hookinstall"
 )
 
 // newInstallHookCmd wires an agent CLI's start hook to `relaunch-stamp` so its
@@ -574,7 +576,7 @@ import (
 // covers the agents with no plugin path (Codex; Cursor added later).
 func newInstallHookCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "install-hook <codex>",
+		Use:   "hook-installer <codex>",
 		Short: "Wire an agent start hook for resume-on-restore",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -595,7 +597,7 @@ func runInstallHook(agent, self, home string, w io.Writer) error {
 	switch agent {
 	case "codex":
 		path := filepath.Join(home, ".codex", "config.toml")
-		changed, err := agenthook.InstallCodex(path, self)
+		changed, err := hookinstall.WireCodex(path, self)
 		if err != nil {
 			return err
 		}
@@ -628,8 +630,8 @@ Expected: all PASS, build clean.
 - [ ] **Step 9: Commit**
 
 ```bash
-git add internal/agenthook/ cmd/tmux-remux/install_hook.go cmd/tmux-remux/install_hook_test.go cmd/tmux-remux/main.go
-git commit -m "feat: install-hook codex wiring (#46)"
+git add internal/hookinstall/ cmd/tmux-remux/install_hook.go cmd/tmux-remux/install_hook_test.go cmd/tmux-remux/main.go
+git commit -m "feat: hook-installer codex wiring (#46)"
 ```
 
 ---
@@ -748,8 +750,8 @@ git commit -m "feat: Claude Code plugin for resume-on-restore (#46)"
 In `README.md`, add these rows to the subcommand table, before the `version` row, matching existing style:
 
 ```markdown
-| `tmux-remux relaunch-stamp` | Stamp `@remux_relaunch` from an agent start hook so restore reopens the session (internal; wired via the Claude plugin or `install-hook`) |
-| `tmux-remux install-hook codex` | Wire Codex's `SessionStart` hook (`~/.codex/config.toml`) to `relaunch-stamp` |
+| `tmux-remux relaunch-stamp` | Stamp `@remux_relaunch` from an agent start hook so restore reopens the session (internal; wired via the Claude plugin or `hook-installer`) |
+| `tmux-remux hook-installer codex` | Wire Codex's `SessionStart` hook (`~/.codex/config.toml`) to `relaunch-stamp` |
 ```
 
 - [ ] **Step 2: Add an "Agent resume-on-restore" section**
@@ -765,7 +767,7 @@ running Claude Code, Codex, or Cursor restores as its exact prior session:
 - **Claude Code** — install the bundled Claude Code plugin (`claude-plugin/`,
   see its README): a `SessionStart` hook stamps `claude --resume <id>`, a
   `SessionEnd` hook clears it. Remote Control reconnects for free on resume.
-- **Codex** — `tmux-remux install-hook codex` appends a `SessionStart` hook to
+- **Codex** — `tmux-remux hook-installer codex` appends a `SessionStart` hook to
   `~/.codex/config.toml`, then run `codex` → `/hooks` → "Trust all" once per
   machine (Codex requires manual trust; it cannot be pre-seeded). Note Codex's
   hook fires only after the first turn, so a brand-new Codex pane snapshotted
@@ -777,7 +779,7 @@ on restore via the `@remux_relaunch` override.
 
 - [ ] **Step 3: Verify the README renders**
 
-Run: `rg -n "relaunch-stamp|install-hook codex|Agent resume-on-restore" README.md`
+Run: `rg -n "relaunch-stamp|hook-installer codex|Agent resume-on-restore" README.md`
 Expected: matches in the table and the new section.
 
 - [ ] **Step 4: Commit**
@@ -794,14 +796,14 @@ git commit -m "docs: document agent resume-on-restore (#46)"
 **Files (only if the gate passes):**
 - Modify: `cmd/tmux-remux/relaunch_stamp.go` (add cursor preset + flag help)
 - Modify: `cmd/tmux-remux/relaunch_stamp_test.go` (cursor preset test)
-- Create: `internal/agenthook/cursor.go`
-- Create: `internal/agenthook/cursor_test.go`
+- Create: `internal/hookinstall/cursor.go`
+- Create: `internal/hookinstall/cursor_test.go`
 - Modify: `cmd/tmux-remux/install_hook.go` (add `cursor` case + `Use` string)
 - Modify: `cmd/tmux-remux/install_hook_test.go` (cursor case test)
 - Modify: `README.md` and `claude-plugin/README.md`-adjacent docs (mention cursor)
 
 **Interfaces:**
-- Produces: `agenthook.InstallCursor(path, binary string) (changed bool, err error)`; a `"cursor"` entry in `relaunchPresets`; a `"cursor"` case in `runInstallHook`.
+- Produces: `hookinstall.InstallCursor(path, binary string) (changed bool, err error)`; a `"cursor"` entry in `relaunchPresets`; a `"cursor"` case in `runInstallHook`.
 
 - [ ] **Step 1: THE GATE — empirical verification (manual, blocking)**
 
@@ -850,10 +852,10 @@ Expected: PASS.
 
 - [ ] **Step 6: Write the failing `InstallCursor` test**
 
-Create `internal/agenthook/cursor_test.go`:
+Create `internal/hookinstall/cursor_test.go`:
 
 ```go
-package agenthook
+package hookinstall
 
 import (
 	"encoding/json"
@@ -947,15 +949,15 @@ func TestInstallCursorIdempotent(t *testing.T) {
 
 - [ ] **Step 7: Run to verify it fails**
 
-Run: `go test ./internal/agenthook/ -run TestInstallCursor -v`
+Run: `go test ./internal/hookinstall/ -run TestInstallCursor -v`
 Expected: FAIL — `InstallCursor` undefined.
 
 - [ ] **Step 8: Write `InstallCursor`**
 
-Create `internal/agenthook/cursor.go`:
+Create `internal/hookinstall/cursor.go`:
 
 ```go
-package agenthook
+package hookinstall
 
 import (
 	"encoding/json"
@@ -1032,10 +1034,10 @@ func appendCursorEntry(v any, command string) []any {
 
 - [ ] **Step 9: Run to verify it passes**
 
-Run: `go test ./internal/agenthook/ -run TestInstallCursor -v`
+Run: `go test ./internal/hookinstall/ -run TestInstallCursor -v`
 Expected: PASS (all 3).
 
-- [ ] **Step 10: Wire the cursor case into `install-hook`**
+- [ ] **Step 10: Wire the cursor case into `hook-installer`**
 
 Add a failing test to `cmd/tmux-remux/install_hook_test.go`:
 
@@ -1060,7 +1062,7 @@ Run: `go test ./cmd/tmux-remux/ -run TestRunInstallHookCursor -v` → FAIL (unkn
 ```go
 	case "cursor":
 		path := filepath.Join(home, ".cursor", "hooks.json")
-		changed, err := agenthook.InstallCursor(path, self)
+		changed, err := hookinstall.InstallCursor(path, self)
 		if err != nil {
 			return err
 		}
@@ -1068,11 +1070,11 @@ Run: `go test ./cmd/tmux-remux/ -run TestRunInstallHookCursor -v` → FAIL (unkn
 		return nil
 ```
 
-Update the command `Use` to `"install-hook <codex|cursor>"` and the `default` error to `want: codex, cursor`. Re-run the test → PASS.
+Update the command `Use` to `"hook-installer <codex|cursor>"` and the `default` error to `want: codex, cursor`. Re-run the test → PASS.
 
 - [ ] **Step 11: Update docs**
 
-In `README.md`: add `| tmux-remux install-hook cursor | Wire Cursor's sessionStart/sessionEnd hooks (~/.cursor/hooks.json) |` to the table, and extend the "Agent resume-on-restore" section with a Cursor bullet noting `tmux-remux install-hook cursor`.
+In `README.md`: add `| tmux-remux hook-installer cursor | Wire Cursor's sessionStart/sessionEnd hooks (~/.cursor/hooks.json) |` to the table, and extend the "Agent resume-on-restore" section with a Cursor bullet noting `tmux-remux hook-installer cursor`.
 
 - [ ] **Step 12: Full suite + commit**
 
@@ -1080,7 +1082,7 @@ Run: `go build ./... && go test ./...`
 Expected: all PASS.
 
 ```bash
-git add cmd/tmux-remux/ internal/agenthook/ README.md
+git add cmd/tmux-remux/ internal/hookinstall/ README.md
 git commit -m "feat: Cursor resume-on-restore adapter (verified) (#46)"
 ```
 

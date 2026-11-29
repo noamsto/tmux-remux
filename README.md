@@ -166,8 +166,8 @@ That's it. `tmux-remux save --reason=manual` to test, `tmux-remux list` to see w
 | `tmux-remux list --json` | List events as newline-delimited JSON (for external pickers) |
 | `tmux-remux prune` | Apply retention limits (default: keep the 20 newest snapshots plus the newest snapshot per UTC day for the last 7 days; 50 close events) |
 | `tmux-remux gc` | Reap orphan scrollback files (refcount = 0) |
-| `tmux-remux relaunch-stamp` | Stamp `@remux_relaunch` from an agent start hook so restore reopens the session (internal; wired via the Claude plugin or `install-hook`) |
-| `tmux-remux install-hook codex` | Wire Codex's `SessionStart` hook (`~/.codex/config.toml`) to `relaunch-stamp` |
+| `tmux-remux relaunch-stamp` | Stamp `@remux_relaunch` from an agent start hook so restore reopens the session (internal; wired via the Claude plugin or hookyard) |
+| `tmux-remux remove-legacy-hook` | Remove the Codex hook block the old installer wrote to `~/.codex/config.toml` (see "Agent resume-on-restore") |
 | `tmux-remux triggers` | Print the tmux.conf fragment that wires tmux-remux, rendered for the detected tmux version (used by `tmux-remux.tmux`) |
 | `tmux-remux version` | Print version |
 
@@ -217,14 +217,48 @@ running Claude Code or Codex restores as its exact prior session:
 - **Claude Code** — install the bundled Claude Code plugin (`claude-plugin/`,
   see its README): a `SessionStart` hook stamps `claude --resume <id>`, a
   `SessionEnd` hook clears it. Remote Control reconnects for free on resume.
-- **Codex** — `tmux-remux install-hook codex` appends a `SessionStart` hook to
-  `~/.codex/config.toml`, then run `codex` → `/hooks` → "Trust all" once per
-  machine (Codex requires manual trust; it cannot be pre-seeded). Note Codex's
-  hook fires only after the first turn, so a brand-new Codex pane snapshotted
-  before its first turn restores as a shell.
-  Codex has no `SessionEnd` hook; its stamp is dropped at the next capture
-  once the Codex process has exited, unless a long-lived launcher sits between
-  it and the pane's shell (see "Stored overrides and staleness").
+- **Codex** — wired through [hookyard](https://github.com/noamsto/hookyard)
+  using the `hookyard.json` manifest in this repo; running `tmux-remux` with no
+  arguments is the handler hookyard invokes.
+  - Nix: import `inputs.tmux-remux.homeModules.default` next to hookyard's
+    home-manager module and enable `programs.hookyard`. The module registers
+    the manifest with the store path of the package (disable with
+    `programs.tmux-remux.hookyard.enable = false`).
+  - Without Nix: download the `hookyard` binary from
+    <https://github.com/noamsto/hookyard/releases>. The source `hookyard.json`
+    is in a checkout or TPM clone (for example
+    `~/.tmux/plugins/tmux-remux/hookyard.json`), or at
+    `https://raw.githubusercontent.com/noamsto/tmux-remux/<tag>/hookyard.json`.
+    Write a copy that points at your real binary to a durable path, then
+    install it:
+
+    ```fish
+    mkdir -p ~/.config/tmux-remux
+    sed "s|/usr/local/bin/tmux-remux|$(command -v tmux-remux)|" ~/.tmux/plugins/tmux-remux/hookyard.json > ~/.config/tmux-remux/hookyard.json
+    hookyard install --manifest ~/.config/tmux-remux/hookyard.json
+    ```
+
+    If `command -v tmux-remux` prints nothing, substitute the binary's actual
+    path (for example the plugin's `bin/tmux-remux`). `hookyard install` takes
+    the full list of manifests every time: pass
+    `--manifest <each other manifest you use> --manifest ~/.config/tmux-remux/hookyard.json`,
+    because omitting a manifest removes its hooks.
+
+  - Legacy cleanup: if the old installer wrote a hook into
+    `~/.codex/config.toml`, run `tmux-remux remove-legacy-hook` once (before or
+    after installing, to avoid the hook firing twice). It deletes exactly the
+    block the old installer wrote and leaves any other config untouched; if the
+    block was edited by hand it refuses and changes nothing.
+  - Trust: after install Codex asks you to trust the new hook. Run `codex` →
+    `/hooks` → trust it (Codex requires manual trust; it cannot be pre-seeded).
+  - Note Codex's hook fires only after the first turn, so a brand-new Codex
+    pane snapshotted before its first turn restores as a shell.
+    Codex has no `SessionEnd` hook; its stamp is dropped at the next capture
+    once the Codex process has exited, unless a long-lived launcher sits between
+    it and the pane's shell (see "Stored overrides and staleness").
+
+Claude Code stays on the plugin above: hookyard's Claude route is a Nix overlay
+you wire yourself, and the plugin also clears the stamp at `SessionEnd`.
 
 Both share one binary core (`relaunch-stamp`). The stamp is exec'd verbatim on
 restore via the `@remux_relaunch` override; see "Stored overrides and

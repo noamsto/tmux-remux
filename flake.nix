@@ -50,6 +50,44 @@
 
       systems = ["x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin"];
 
+      flake.homeModules.default = {
+        config,
+        lib,
+        options,
+        pkgs,
+        ...
+      }: let
+        cfg = config.programs.tmux-remux;
+      in {
+        options.programs.tmux-remux = {
+          hookyard.enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = "Register tmux-remux's hookyard manifest (Codex resume stamping).";
+          };
+          package = lib.mkOption {
+            type = lib.types.package;
+            default = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+            defaultText = lib.literalExpression "inputs.tmux-remux.packages.\${pkgs.stdenv.hostPlatform.system}.default";
+            description = "The tmux-remux package the hookyard handler runs.";
+          };
+        };
+
+        # Gated on the option's declaration (not its value) so the module also
+        # evaluates where hookyard's module isn't imported.
+        config = lib.optionalAttrs (options ? programs && options.programs ? hookyard) (lib.mkIf cfg.hookyard.enable {
+          # Manifests need absolute execs, so rewrite the checked-in default
+          # path to the store path.
+          programs.hookyard.manifests = [
+            (pkgs.writeText "tmux-remux-hookyard.json" (builtins.toJSON {
+              handlers =
+                map (h: h // {exec = "${cfg.package}/bin/tmux-remux";})
+                (builtins.fromJSON (builtins.readFile ./hookyard.json)).handlers;
+            }))
+          ];
+        });
+      };
+
       perSystem = {
         config,
         pkgs,
