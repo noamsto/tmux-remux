@@ -182,11 +182,15 @@ func (c RelaunchStampCmd) Run() error {
 		idField:     c.IDField,
 		pane:        c.Pane,
 		clear:       c.Clear,
-		owner: func(panePID int, defaultShell string) (int, int64) {
-			return relaunchOwner(os.Getpid(), panePID, snapshot.ProcInfo, func(comm string) bool {
-				return isShellComm(comm, defaultShell, os.Getenv("SHELL"))
-			})
-		},
+		owner:       currentProcessOwner,
+	})
+}
+
+// currentProcessOwner resolves the stamp owner for this process inside the pane
+// whose process is panePID.
+func currentProcessOwner(panePID int, defaultShell string) (int, int64) {
+	return relaunchOwner(os.Getpid(), panePID, snapshot.ProcInfo, func(comm string) bool {
+		return isShellComm(comm, defaultShell, os.Getenv("SHELL"))
 	})
 }
 

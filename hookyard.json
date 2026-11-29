@@ -1,0 +1,11 @@
+{
+  "handlers": [
+    {
+      "id": "tmux-remux.relaunch-stamp",
+      "exec": "/usr/local/bin/tmux-remux",
+      "events": ["session_start"],
+      "engines": ["codex"],
+      "timeout_ms": 4000
+    }
+  ]
+}

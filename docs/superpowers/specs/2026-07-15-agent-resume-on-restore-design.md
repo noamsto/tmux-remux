@@ -1,5 +1,7 @@
 # Agent resume-on-restore (Claude / Codex / Cursor)
 
+> Historical. Names below were rewritten from the original installer's command, package and function names (superseded by hookyard, #228).
+
 **Issue:** noamsto/tmux-remux#46
 **Date:** 2026-07-15
 **Status:** Design locked (adversarial spec review incorporated 2026-07-15)
@@ -129,14 +131,14 @@ wrapping `tmux set-option -pq -t <pane> <name> <value>` (`-q` per the no-op
 rule above). This is the only new tmux write path; it mirrors the existing
 `exec.Command("tmux", …)` wrapper style. Clearing sets `value` to `""`.
 
-### Parity layer: `tmux-remux install-hook`
+### Parity layer: `tmux-remux hook-installer`
 
 Gives Codex and Cursor one-command setup, matching Claude's plugin install.
 **The two backends differ** (Codex is TOML, Cursor is JSON — there is no shared
 merge helper):
 
 ```
-tmux-remux install-hook codex|cursor
+tmux-remux hook-installer codex|cursor
 ```
 
 - **Codex → `~/.codex/config.toml` marker-guarded append.** Matches lazytmux's
@@ -158,10 +160,10 @@ tmux-remux install-hook codex|cursor
 - **Codex trust step (required, cannot be pre-seeded):** the Codex hook will not
   run until the user does a one-time `/hooks` → "Trust all" per machine (the
   trust hash is an undocumented content digest — `home-manager.nix:723`).
-  `install-hook codex` **prints this as a mandatory follow-up**; setup is not
+  `hook-installer codex` **prints this as a mandatory follow-up**; setup is not
   complete until the user performs it.
 
-Claude is **not** handled by `install-hook` — it ships as a plugin (below).
+Claude is **not** handled by `hook-installer` — it ships as a plugin (below).
 
 ### Claude Code plugin (`claude-plugin/`)
 
@@ -211,7 +213,7 @@ speculatively. Two facts are unverified by Cursor's docs and load-bearing:
 `sessionStart` hook and confirm `cursor-agent --resume <that value>` reloads the
 session and it appears in `cursor-agent ls`.
 
-- **If it passes:** ship the `--agent cursor` preset + `install-hook cursor`.
+- **If it passes:** ship the `--agent cursor` preset + `hook-installer cursor`.
 - **If it fails:** **defer the Cursor adapter entirely** to a follow-up (keep
   this design note). Do not ship a preset that emits a resume command that does
   not resume. The documented fallback for a future follow-up is minting the id
@@ -257,7 +259,7 @@ All automated tests are **Go** — no new `bats` infra.
   - no `$TMUX_PANE` / no `--pane` → no-op;
   - the tmux call is verified against a fake/mock (assert argv), so no real tmux
     server is required.
-- **`install-hook`** (temp `$HOME`):
+- **`hook-installer`** (temp `$HOME`):
   - **codex:** `config.toml` absent → created with the marker block; present
     without marker → block appended, existing content preserved; present with
     marker → no-op; assert the trust-step message is printed.

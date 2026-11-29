@@ -42,19 +42,20 @@ var hostname = sync.OnceValue(func() string {
 // CLI is the full command grammar; kong parses os.Args into it. Field order is
 // the order subcommands appear in --help.
 type CLI struct {
-	Version       VersionCmd       `cmd:"" help:"Print version"`
-	Save          SaveCmd          `cmd:"" help:"Save a snapshot of the current tmux server"`
-	Restore       RestoreCmd       `cmd:"" help:"Restore the latest snapshot through the smart filter"`
-	Undo          UndoCmd          `cmd:"" help:"Restore the most recent close event"`
-	Pick          PickCmd          `cmd:"" help:"Open an interactive picker over events"`
-	CaptureEvent  CaptureEventCmd  `cmd:"" name:"capture-event" help:"Record a close event (called from tmux hooks)"`
-	List          ListCmd          `cmd:"" help:"List events"`
-	Prune         PruneCmd         `cmd:"" help:"Apply retention limits to events"`
-	GC            GCCmd            `cmd:"" name:"gc" help:"Reap orphan scrollback files"`
-	CatScrollback CatScrollbackCmd `cmd:"" name:"cat-scrollback" hidden:"" help:"Stream stored scrollback to stdout (internal helper)"`
-	RelaunchStamp RelaunchStampCmd `cmd:"" name:"relaunch-stamp" hidden:"" help:"Stamp @remux_relaunch from an agent start hook (internal helper)"`
-	InstallHook   InstallHookCmd   `cmd:"" name:"install-hook" help:"Wire an agent start hook for resume-on-restore"`
-	Triggers      TriggersCmd      `cmd:"" help:"Print the tmux.conf fragment that wires tmux-remux (used by tmux-remux.tmux)"`
+	Version          VersionCmd          `cmd:"" help:"Print version"`
+	Save             SaveCmd             `cmd:"" help:"Save a snapshot of the current tmux server"`
+	Restore          RestoreCmd          `cmd:"" help:"Restore the latest snapshot through the smart filter"`
+	Undo             UndoCmd             `cmd:"" help:"Restore the most recent close event"`
+	Pick             PickCmd             `cmd:"" help:"Open an interactive picker over events"`
+	CaptureEvent     CaptureEventCmd     `cmd:"" name:"capture-event" help:"Record a close event (called from tmux hooks)"`
+	List             ListCmd             `cmd:"" help:"List events"`
+	Prune            PruneCmd            `cmd:"" help:"Apply retention limits to events"`
+	GC               GCCmd               `cmd:"" name:"gc" help:"Reap orphan scrollback files"`
+	CatScrollback    CatScrollbackCmd    `cmd:"" name:"cat-scrollback" hidden:"" help:"Stream stored scrollback to stdout (internal helper)"`
+	RelaunchStamp    RelaunchStampCmd    `cmd:"" name:"relaunch-stamp" hidden:"" help:"Stamp @remux_relaunch from an agent start hook (internal helper)"`
+	RemoveLegacyHook RemoveLegacyHookCmd `cmd:"" name:"remove-legacy-hook" help:"Remove the Codex hook block written by the removed hook installer"`
+	Hookyard         HookyardCmd         `cmd:"" default:"1" hidden:""`
+	Triggers         TriggersCmd         `cmd:"" help:"Print the tmux.conf fragment that wires tmux-remux (used by tmux-remux.tmux)"`
 }
 
 func main() {
