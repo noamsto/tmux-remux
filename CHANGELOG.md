@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/noamsto/tmux-remux/compare/v0.11.0...v0.12.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **codex:** replace install-hook with a hookyard manifest ([#229](https://github.com/noamsto/tmux-remux/issues/229))
+
+### Features
+
+* **codex:** replace install-hook with a hookyard manifest ([#229](https://github.com/noamsto/tmux-remux/issues/229)) ([33f7796](https://github.com/noamsto/tmux-remux/commit/33f7796b0752c8a43690f820d93019cda311c97a))
+
 ## [0.11.0](https://github.com/noamsto/tmux-remux/compare/v0.10.0...v0.11.0) (2026-11-27)
 
 
