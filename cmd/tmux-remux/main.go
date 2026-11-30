@@ -203,7 +203,7 @@ type RestoreCmd struct {
 }
 
 func (c RestoreCmd) Run() error {
-	return withStore(func(ctx context.Context, cfg config.Config, db *store.Store) error {
+	return withStore(func(ctx context.Context, cfg config.Config, db *store.Store) (err error) {
 		if cfg.RestoreMode == config.RestoreOff && c.Auto {
 			return nil
 		}
@@ -240,6 +240,7 @@ func (c RestoreCmd) Run() error {
 		// rather than failing: losing the boot restore would cost the user every
 		// session, while the worst case of proceeding ungated is the old
 		// behaviour for one run. The failure is logged, not silent.
+		stamped := false
 		if c.Auto {
 			stamp := strconv.FormatInt(startMs, 10)
 			if v, err := t.GlobalOption(ctx, autoRestoreMarker); err != nil {
@@ -249,7 +250,18 @@ func (c RestoreCmd) Run() error {
 				return nil
 			} else if err := t.SetGlobalOption(ctx, autoRestoreMarker, stamp); err != nil {
 				log.Logf("restore: set %s: %v — proceeding ungated", autoRestoreMarker, err)
+			} else {
+				stamped = true
 			}
+		}
+		// An error after the stamp clears it, so a reload can retry a boot
+		// restore that failed instead of skipping it for the server's lifetime.
+		if stamped {
+			defer func() {
+				if err != nil {
+					_, _ = t.Run(ctx, []string{"set-option", "-gqu", autoRestoreMarker})
+				}
+			}()
 		}
 		// Anchor selection to before this server existed: snapshots
 		// written by the current server's own save hooks (the
