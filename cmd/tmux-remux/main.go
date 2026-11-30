@@ -259,7 +259,11 @@ func (c RestoreCmd) Run() error {
 		if stamped {
 			defer func() {
 				if err != nil {
-					_, _ = t.Run(ctx, []string{"set-option", "-gqu", autoRestoreMarker})
+					// Not ctx: an interrupted restore has ctx cancelled, and that is
+					// exactly when the clear is needed.
+					if _, cerr := t.Run(context.WithoutCancel(ctx), []string{"set-option", "-gqu", autoRestoreMarker}); cerr != nil {
+						log.Logf("restore: clear %s: %v — boot restore will not retry this server", autoRestoreMarker, cerr)
+					}
 				}
 			}()
 		}
