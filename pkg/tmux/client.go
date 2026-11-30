@@ -423,9 +423,8 @@ func (c *Client) SetPaneOption(ctx context.Context, pane, name, value string) er
 // GlobalOption reads a global user option with show-options -gqv. An unset
 // option is an empty value, not an error.
 //
-// A global option is server runtime state: `set-option -g` never writes the
-// user's config, so a fresh server starts with none of them. That is what makes
-// one usable as a "this server already did X" marker.
+// Global options are not written to the user's config, so a fresh server
+// starts with none of them.
 func (c *Client) GlobalOption(ctx context.Context, name string) (string, error) {
 	out, err := c.Run(ctx, []string{"show-options", "-gqv", name})
 	if err != nil {

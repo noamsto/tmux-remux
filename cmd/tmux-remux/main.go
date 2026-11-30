@@ -191,10 +191,8 @@ func (c SaveCmd) Run() error {
 	})
 }
 
-// autoRestoreMarker is a global tmux user option holding the start time (ms)
-// of the server that already ran an auto-restore. Global options are server
-// runtime state — set-option -g never writes the user's config — so a new
-// server has none and restore-on-boot still works.
+// autoRestoreMarker holds the start time (ms) of the server that already ran
+// an auto-restore.
 const autoRestoreMarker = "@remux_auto_restored"
 
 // RestoreCmd restores the latest snapshot through the smart filter.
@@ -219,27 +217,11 @@ func (c RestoreCmd) Run() error {
 			log.Logf("restore: server start time: %v", err)
 			return err
 		}
-		// Auto-restore is a boot-time action, not a config-reload action: the
-		// generated triggers rerun `restore --auto` on every source-file, and
-		// without this gate each reload re-applied the same pre-boot snapshot,
-		// resurrecting sessions the user had deliberately closed (#212). The
-		// marker is a global tmux user option — per-server runtime state that a
-		// fresh server starts without — so restore-on-boot still runs once.
-		//
-		// Plain `tmux-remux restore` (no --auto) is deliberately untouched: that
-		// is the user explicitly asking for a restore, so it neither reads nor
-		// writes the marker.
-		//
-		// The marker is stamped before the plan is built or applied, so a config
-		// reload racing the boot-time restore sees it as early as possible. It is
-		// stamped even when the snapshot turns out to be missing or fully
-		// filtered: auto-restore *ran* for this server, and a later reload must
-		// not run it again.
-		//
-		// A marker read or write failure is logged and falls through ungated
-		// rather than failing: losing the boot restore would cost the user every
-		// session, while the worst case of proceeding ungated is the old
-		// behaviour for one run. The failure is logged, not silent.
+		// The triggers rerun `restore --auto` on every source-file, so the gate
+		// holds at most one auto-restore per server. A fresh server has no marker.
+		// Stamped even when the snapshot is missing or filtered, since the run
+		// happened. A marker read/write failure proceeds ungated: skipping the
+		// boot restore would cost every session.
 		stamped := false
 		if c.Auto {
 			stamp := strconv.FormatInt(startMs, 10)
