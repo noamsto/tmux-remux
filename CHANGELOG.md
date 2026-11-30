@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/noamsto/tmux-remux/compare/v0.12.0...v0.12.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **restore:** run auto-restore once per tmux server ([#232](https://github.com/noamsto/tmux-remux/issues/232)) ([fba4e32](https://github.com/noamsto/tmux-remux/commit/fba4e32fadcd827b602a57e3c3e553fc29649765))
+* **undo:** show informational outcomes instead of failing; attribute pane closes to their window's session ([#233](https://github.com/noamsto/tmux-remux/issues/233)) ([721af72](https://github.com/noamsto/tmux-remux/commit/721af72f3cabf3ba475fed6fc3767dcabbe87773)), closes [#231](https://github.com/noamsto/tmux-remux/issues/231)
+
 ## [0.12.0](https://github.com/noamsto/tmux-remux/compare/v0.11.0...v0.12.0) (2026-11-29)
 
 
