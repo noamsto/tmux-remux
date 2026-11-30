@@ -1132,3 +1132,184 @@ func TestCaptureKeepsPaneOfADifferentWindow(t *testing.T) {
 		t.Errorf("events = %d, want both: the pane belongs to another window", len(all))
 	}
 }
+
+// The pane-exited hook's session is unrelated to the pane that exited (tmux
+// resolves #{session_name} against some other live session), so the pane's
+// own session has to come from the window it lived in.
+func TestCaptureAttributesPaneToItsWindowsSession(t *testing.T) {
+	ctx := context.Background()
+	index := closeevent.IndexPost{Windows: []tmux.WindowRow{
+		{Session: "work", Index: 1, ID: "@582"},
+		{Session: "remote-mirror", Index: 1, ID: "@600"},
+	}}
+
+	t.Run("mirror window is dropped despite a non-mirror hook session", func(t *testing.T) {
+		db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		id, err := closeevent.Capture(ctx, db, closeevent.Args{
+			Kind: "pane-died", SessionName: "local-sess", WindowID: "@600", PaneID: "%9", Host: "h",
+			Index:   index,
+			Bridged: map[string]bool{"remote-mirror": true},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != 0 {
+			t.Errorf("Capture stored event %d for a mirror pane, want it dropped", id)
+		}
+	})
+
+	t.Run("ordinary window files under the owning session", func(t *testing.T) {
+		db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		id, err := closeevent.Capture(ctx, db, closeevent.Args{
+			Kind: "pane-died", SessionID: "$7", SessionName: "other", WindowID: "@582", PaneID: "%9", Host: "h",
+			Index: index,
+		})
+		if err != nil || id == 0 {
+			t.Fatalf("pane close not stored: id=%d err=%v", id, err)
+		}
+		all, _ := db.ListEvents(ctx, store.ListOpts{ExcludeKinds: []string{"snapshot"}, Limit: 10})
+		m, err := closeevent.ParseManifest(all[0].ManifestJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.SessionName != "work" || m.SessionID != "" {
+			t.Errorf("SessionName/SessionID = %q/%q, want \"work\" and the untrusted hook id blanked", m.SessionName, m.SessionID)
+		}
+	})
+
+	t.Run("window id live under two sessions is left alone", func(t *testing.T) {
+		db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		id, err := closeevent.Capture(ctx, db, closeevent.Args{
+			Kind: "pane-died", SessionID: "$7", SessionName: "other", WindowID: "@5", PaneID: "%9", Host: "h",
+			Index: closeevent.IndexPost{Windows: []tmux.WindowRow{
+				{Session: "a", ID: "@5"}, {Session: "b", ID: "@5"},
+			}},
+		})
+		if err != nil || id == 0 {
+			t.Fatalf("pane close not stored: id=%d err=%v", id, err)
+		}
+		all, _ := db.ListEvents(ctx, store.ListOpts{ExcludeKinds: []string{"snapshot"}, Limit: 10})
+		m, _ := closeevent.ParseManifest(all[0].ManifestJSON)
+		if m.SessionName != "other" {
+			t.Errorf("SessionName = %q, want hook value \"other\" kept", m.SessionName)
+		}
+	})
+
+	t.Run("placed mirror window is dropped", func(t *testing.T) {
+		db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		id, err := closeevent.Capture(ctx, db, closeevent.Args{
+			Kind: "pane-died", SessionName: "other", WindowID: "@8", PaneID: "%9", Host: "h",
+			Index: closeevent.IndexPost{Windows: []tmux.WindowRow{
+				{Session: "work", ID: "@8", BridgeHost: "remote", BridgePlaced: true},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != 0 {
+			t.Errorf("Capture stored event %d for a placed mirror window, want it dropped", id)
+		}
+	})
+}
+
+// A mirror window's last pane exits before the window unlinks, so its
+// pane-died row is stored (under whatever session the hook named) by the time
+// the bridged window-unlinked arrives and must be retracted with it.
+func TestCaptureBridgedWindowCloseRetractsMisfiledPane(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if id, err := closeevent.Capture(ctx, db, closeevent.Args{
+		Kind: "pane-died", SessionID: "$1", SessionName: "local-sess", WindowID: "@582", PaneID: "%9", Host: "h",
+	}); err != nil || id == 0 {
+		t.Fatalf("pane close not stored: id=%d err=%v", id, err)
+	}
+	id, err := closeevent.Capture(ctx, db, closeevent.Args{
+		Kind: "window-unlinked", SessionID: "$3", SessionName: "remote-mirror", WindowID: "@582", Host: "h",
+		Bridged: map[string]bool{"remote-mirror": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != 0 {
+		t.Errorf("bridged window close stored as event %d, want dropped", id)
+	}
+	all, _ := db.ListEvents(ctx, store.ListOpts{ExcludeKinds: []string{"snapshot"}, Limit: 10})
+	if len(all) != 0 {
+		t.Errorf("events = %v, want the misfiled pane row retracted", all)
+	}
+}
+
+// A window's last pane exits after the window is already gone from the live
+// index, so the pane row is filed under the hook's unrelated session. The
+// window-unlinked that follows names the true session; the row must still go.
+func TestCaptureWindowCloseRetractsPaneFiledUnderHookSession(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if id, err := closeevent.Capture(ctx, db, closeevent.Args{
+		Kind: "pane-died", SessionID: "$9", SessionName: "other", WindowID: "@7", PaneID: "%9", Host: "h",
+	}); err != nil || id == 0 {
+		t.Fatalf("pane close not stored: id=%d err=%v", id, err)
+	}
+	if _, err := closeevent.Capture(ctx, db, closeevent.Args{
+		Kind: "window-unlinked", SessionID: "$1", SessionName: "work", WindowID: "@7", Host: "h",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	panes, _ := db.ListEvents(ctx, store.ListOpts{Kinds: []string{"pane-died"}, Limit: 10})
+	if len(panes) != 0 {
+		t.Errorf("pane rows = %v, want the one subsumed by the window close retracted", panes)
+	}
+}
+
+// The two hooks run as separate processes, so the window close can land first.
+// The pane row that follows carries the hook's unrelated session and must still
+// be recognised as subsumed by the window row.
+func TestCapturePaneAfterWindowCloseUnderHookSessionIsDropped(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"), "/tmp/tmux-test/default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if id, err := closeevent.Capture(ctx, db, closeevent.Args{
+		Kind: "window-unlinked", SessionID: "$1", SessionName: "work", WindowID: "@7", Host: "h",
+	}); err != nil || id == 0 {
+		t.Fatalf("window close not stored: id=%d err=%v", id, err)
+	}
+	id, err := closeevent.Capture(ctx, db, closeevent.Args{
+		Kind: "pane-died", SessionID: "$9", SessionName: "other", WindowID: "@7", PaneID: "%9", Host: "h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != 0 {
+		t.Errorf("pane close stored as event %d, want dropped as subsumed by the window close", id)
+	}
+}

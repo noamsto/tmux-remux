@@ -999,6 +999,34 @@ func TestTriggersCloseEventsCarrySession(t *testing.T) {
 	}
 }
 
+// The pane-exited hook resolves #{session_name} against a session that need
+// not own the exiting pane, so capture must file the close under the owner.
+func TestTriggersPaneCloseNamesTheOwningSession(t *testing.T) {
+	dbPath := remuxEnv(t)
+	bin := buildRemux(t)
+	srv := testutil.StartServer(t)
+	wireTriggers(t, srv, bin)
+
+	for _, name := range []string{"other", "work"} {
+		if out, err := srv.Tmux("new-session", "-d", "-s", name, "/bin/sh"); err != nil {
+			t.Fatalf("new-session %s: %v\n%s", name, err, out)
+		}
+	}
+	if out, err := srv.Tmux("run-shell", bin+" save --reason=test"); err != nil {
+		t.Fatalf("save: %v\n%s", err, out)
+	}
+	if out, err := srv.Tmux("split-window", "-d", "-t", "work", "sh", "-c", "exit 0"); err != nil {
+		t.Fatalf("split-window: %v\n%s", err, out)
+	}
+
+	m := waitForEvent(t, dbPath, srv.Socket, "pane-died", func(m closeevent.CloseManifest) bool {
+		return m.PaneID != ""
+	})
+	if m.SessionName != "work" {
+		t.Errorf("pane-died SessionName = %q, want the owning session \"work\"", m.SessionName)
+	}
+}
+
 func TestTriggersWindowCloseCarriesSession(t *testing.T) {
 	dbPath := remuxEnv(t)
 	bin := buildRemux(t)
@@ -1193,6 +1221,24 @@ func TestUndoDropsFloatingPane(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Errorf("close events after undo = %v, want restored event popped", events)
+	}
+}
+
+func TestUndoWithNothingToUndoExitsZero(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+
+	remuxEnv(t)
+	bin := buildRemux(t)
+	srv := testutil.StartServer(t)
+	t.Setenv("TMUX", srv.Socket+",0,0")
+
+	if out, err := srv.Tmux("new-session", "-d", "-s", "work", "/bin/sh"); err != nil {
+		t.Fatalf("new-session: %v\n%s", err, out)
+	}
+	if out, err := exec.Command(bin, "undo", "--pop", "--session", "work").CombinedOutput(); err != nil {
+		t.Fatalf("undo --pop with empty history must exit 0: %v\n%s", err, out)
 	}
 }
 

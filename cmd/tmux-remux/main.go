@@ -343,7 +343,12 @@ func (c UndoCmd) Run() error {
 		t := tmux.NewClient("tmux")
 		// Best-effort, like capture: on error the bound is off (0 = unknown).
 		serverStarted, _ := t.ServerStartTime(ctx)
-		target, err := restorableClose(ctx, db, currentSession(ctx, t, c.Session), serverStarted)
+		session := currentSession(ctx, t, c.Session)
+		// Best-effort: without the list the press falls through to a normal undo.
+		if rows, err := t.ListSessions(ctx); err == nil && inBridgeMirror(rows, session) {
+			return inform(ctx, t, "undo: bridge mirror sessions are not snapshotted — switch to a local session")
+		}
+		target, err := restorableClose(ctx, db, session, serverStarted)
 		if err != nil {
 			return err
 		}
@@ -351,23 +356,19 @@ func (c UndoCmd) Run() error {
 			if err := deleteEvents(ctx, db, target.Discarded); err != nil {
 				return err
 			}
-			return fmt.Errorf("%s", discardSummary(target.Discarded, target.MoreAvailable))
 		}
-		if !target.OK {
-			return fmt.Errorf("nothing to undo — no recoverable close event")
+		if msg, _ := undoOutcome(target, nil, nil); msg != "" {
+			return inform(ctx, t, msg)
 		}
 		opts := resolveBuildOptions(ctx, t, cfg.CommandAllowList)
 		plan, m := buildRestorePlan(ctx, t, target.Item, target.Prior, opts)
-		failed, err := restore.Apply(ctx, t, plan)
-		if err != nil {
-			return err
+		failed, applyErr := restore.Apply(ctx, t, plan)
+		var fatal []error
+		if applyErr == nil {
+			fatal = undoFailures(target.Event.ID, failed, log.Logf)
 		}
-		fatal := undoFailures(target.Event.ID, failed, log.Logf)
-		if len(fatal) > 0 {
-			// A partial or total restore failure must not delete the close
-			// event — erasing history for a restore that didn't happen would
-			// make the window unrecoverable even on a second undo.
-			return fmt.Errorf("restore failed, close event kept for retry: %w", errors.Join(fatal...))
+		if _, err := undoOutcome(target, applyErr, fatal); err != nil {
+			return err
 		}
 		focusRestored(ctx, t, m)
 		if err := deleteEvents(ctx, db, []store.Event{target.Event}); err != nil {
@@ -378,6 +379,39 @@ func (c UndoCmd) Run() error {
 		}
 		return nil
 	})
+}
+
+// undoOutcome decides what an undo press reports. A discard or an empty
+// history is informational: tmux's run-shell shows a non-zero exit as a
+// failure, so those come back as a message to display. Only an Apply error or
+// a fatal restore failure is an error.
+func undoOutcome(target undoTarget, applyErr error, fatal []error) (inform string, err error) {
+	switch {
+	case applyErr != nil:
+		return "", applyErr
+	case len(fatal) > 0:
+		// A partial or total restore failure must not delete the close
+		// event — erasing history for a restore that didn't happen would
+		// make the window unrecoverable even on a second undo.
+		return "", fmt.Errorf("restore failed, close event kept for retry: %w", errors.Join(fatal...))
+	case len(target.Discarded) > 0:
+		return discardSummary(target.Discarded, target.MoreAvailable), nil
+	case !target.OK:
+		return "nothing to undo — no recoverable close event", nil
+	}
+	return "", nil
+}
+
+// inform shows msg in the tmux status line.
+func inform(ctx context.Context, t *tmux.Client, msg string) error {
+	_, err := t.Run(ctx, []string{"display-message", msg})
+	return err
+}
+
+// inBridgeMirror reports whether session is a lazytmux bridge mirror, which no
+// snapshot covers and so no undo can restore.
+func inBridgeMirror(rows []tmux.SessionRow, session string) bool {
+	return session != "" && bridgedSessions(rows)[session]
 }
 
 // undoScanLimit bounds how far back undo --pop scans for a recoverable close
