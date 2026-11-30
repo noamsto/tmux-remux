@@ -1029,6 +1029,106 @@ func TestTriggersWindowCloseCarriesSession(t *testing.T) {
 	}
 }
 
+// autoRestoreFixture leaves a restarted server whose newest snapshot holds a
+// session named "ghost" that is not running, so restore sees it as closed.
+func autoRestoreFixture(t *testing.T) (*testutil.Server, string) {
+	t.Helper()
+	remuxEnv(t)
+	bin := buildRemux(t)
+	srv := testutil.StartServerL(t)
+	t.Setenv("TMUX", srv.Socket+",0,0")
+
+	// sleep, not a bare shell: the smart filter drops idle shell panes and this
+	// fixture must not depend on that.
+	if out, err := srv.Tmux("new-session", "-d", "-s", "ghost", "/bin/sh", "-c", "sleep 300; exec /bin/sh"); err != nil {
+		t.Fatalf("new-session: %v\n%s", err, out)
+	}
+	// new-session -d leaves session_last_attached at 0, which the smart filter
+	// reads as a stale session. A control-mode client needs no terminal: it
+	// attaches, sees stdin at EOF, detaches, and leaves the session stamped.
+	if out, err := srv.Tmux("-C", "attach", "-t", "ghost"); err != nil {
+		t.Fatalf("attach: %v\n%s", err, out)
+	}
+	if out, err := exec.Command(bin, "save", "--reason=test").CombinedOutput(); err != nil {
+		t.Fatalf("save: %v\n%s", err, out)
+	}
+
+	// Server start time has second granularity, so the snapshot must sit far
+	// enough back that the restarted server's start is strictly later than it.
+	time.Sleep(1500 * time.Millisecond)
+	srv.Stop()
+	// Models the tmux server restarting: same socket is the same store lane,
+	// new server means a new start time.
+	if out, err := srv.Tmux("new-session", "-d", "-s", "init", "/bin/sh"); err != nil {
+		t.Fatalf("restart server: %v\n%s", err, out)
+	}
+
+	if out, err := srv.Tmux("has-session", "-t", "=ghost"); err == nil {
+		t.Fatalf("ghost is still running after the restart, so nothing is closed:\n%s", out)
+	}
+	if out, err := srv.Tmux("has-session", "-t", "=init"); err != nil {
+		t.Fatalf("init missing after restart: %v\n%s", err, out)
+	}
+	return srv, bin
+}
+
+// Regression for #212: the generated triggers rerun `restore --auto` on every
+// source-file, i.e. on every prefix+r config reload, so a session the user
+// closed came back.
+func TestAutoRestoreRunsOncePerServer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	srv, bin := autoRestoreFixture(t)
+
+	if out, err := exec.Command(bin, "restore", "--auto").CombinedOutput(); err != nil {
+		t.Fatalf("restore --auto: %v\n%s", err, out)
+	}
+	if out, err := srv.Tmux("has-session", "-t", "=ghost"); err != nil {
+		t.Fatalf("the first restore --auto did not restore ghost: %v\n%s", err, out)
+	}
+
+	// What closing the session from the picker does.
+	if out, err := srv.Tmux("kill-session", "-t", "ghost"); err != nil {
+		t.Fatalf("kill-session: %v\n%s", err, out)
+	}
+
+	// The config reload.
+	if out, err := exec.Command(bin, "restore", "--auto").CombinedOutput(); err != nil {
+		t.Fatalf("second restore --auto: %v\n%s", err, out)
+	}
+	if _, err := srv.Tmux("has-session", "-t", "=ghost"); err == nil {
+		sessions, _ := srv.Tmux("list-sessions", "-F", "#{session_name}")
+		t.Errorf("restore --auto resurrected a deliberately closed session after a config reload; sessions now: %s", strings.TrimSpace(sessions))
+	}
+	if out, err := srv.Tmux("has-session", "-t", "=init"); err != nil {
+		t.Errorf("init did not survive the second restore --auto: %v\n%s", err, out)
+	}
+}
+
+func TestManualRestoreNotGatedByAutoRestoreMarker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	srv, bin := autoRestoreFixture(t)
+
+	if out, err := exec.Command(bin, "restore", "--auto").CombinedOutput(); err != nil {
+		t.Fatalf("restore --auto: %v\n%s", err, out)
+	}
+	if out, err := srv.Tmux("kill-session", "-t", "ghost"); err != nil {
+		t.Fatalf("kill-session: %v\n%s", err, out)
+	}
+
+	// Whatever --auto remembered about this server must not block an explicit
+	// restore the user asked for.
+	if out, err := exec.Command(bin, "restore").CombinedOutput(); err != nil {
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	if out, err := srv.Tmux("has-session", "-t", "=ghost"); err != nil {
+		t.Fatalf("a manual restore was gated by the auto-restore marker: %v\n%s", err, out)
+	}
+}
+
 func TestUndoDropsFloatingPane(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")

@@ -382,6 +382,48 @@ func TestPaneOptionIssuesQuietPaneScopedArgs(t *testing.T) {
 	}
 }
 
+func TestGlobalOptionIssuesQuietGlobalArgs(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	fake := writeFakeTmux(t, fmt.Sprintf(`printf '%%s\n' "$@" > %s; echo " 1780811351000 "`, argsFile))
+	c := tmux.NewClient(fake)
+
+	got, err := c.GlobalOption(context.Background(), "@remux_auto_restored")
+	if err != nil {
+		t.Fatalf("GlobalOption: %v", err)
+	}
+	if got != "1780811351000" {
+		t.Errorf("value = %q, want %q", got, "1780811351000")
+	}
+
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "show-options\n-gqv\n@remux_auto_restored\n"
+	if string(args) != want {
+		t.Errorf("tmux args =\n%q\nwant\n%q", args, want)
+	}
+}
+
+func TestSetGlobalOptionIssuesQuietGlobalArgs(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	fake := writeFakeTmux(t, fmt.Sprintf(`printf '%%s\n' "$@" > %s`, argsFile))
+	c := tmux.NewClient(fake)
+
+	if err := c.SetGlobalOption(context.Background(), "@remux_auto_restored", "1780811351000"); err != nil {
+		t.Fatalf("SetGlobalOption: %v", err)
+	}
+
+	got, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "set-option\n-gq\n@remux_auto_restored\n1780811351000\n"
+	if string(got) != want {
+		t.Errorf("tmux args =\n%q\nwant\n%q", got, want)
+	}
+}
+
 // writeFakeTmux drops a tiny shell script in t.TempDir whose body is `body`
 // and returns its path so tests can use it as the Client binary.
 //

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -190,13 +191,17 @@ func (c SaveCmd) Run() error {
 	})
 }
 
+// autoRestoreMarker holds the start time (ms) of the server that already ran
+// an auto-restore.
+const autoRestoreMarker = "@remux_auto_restored"
+
 // RestoreCmd restores the latest snapshot through the smart filter.
 type RestoreCmd struct {
 	Auto bool `help:"respect restore_mode=off"`
 }
 
 func (c RestoreCmd) Run() error {
-	return withStore(func(ctx context.Context, cfg config.Config, db *store.Store) error {
+	return withStore(func(ctx context.Context, cfg config.Config, db *store.Store) (err error) {
 		if cfg.RestoreMode == config.RestoreOff && c.Auto {
 			return nil
 		}
@@ -211,6 +216,38 @@ func (c RestoreCmd) Run() error {
 		if err != nil {
 			log.Logf("restore: server start time: %v", err)
 			return err
+		}
+		// The triggers rerun `restore --auto` on every source-file, so the gate
+		// holds at most one auto-restore per server. A fresh server has no marker.
+		// Stamped even when the snapshot is missing or filtered, since the run
+		// happened. A marker read/write failure proceeds ungated: skipping the
+		// boot restore would cost every session.
+		stamped := false
+		if c.Auto {
+			stamp := strconv.FormatInt(startMs, 10)
+			if v, err := t.GlobalOption(ctx, autoRestoreMarker); err != nil {
+				log.Logf("restore: read %s: %v — proceeding ungated", autoRestoreMarker, err)
+			} else if v == stamp {
+				log.Logf("restore: auto-restore already ran for this server — skipped")
+				return nil
+			} else if err := t.SetGlobalOption(ctx, autoRestoreMarker, stamp); err != nil {
+				log.Logf("restore: set %s: %v — proceeding ungated", autoRestoreMarker, err)
+			} else {
+				stamped = true
+			}
+		}
+		// An error after the stamp clears it, so a reload can retry a boot
+		// restore that failed instead of skipping it for the server's lifetime.
+		if stamped {
+			defer func() {
+				if err != nil {
+					// Not ctx: an interrupted restore has ctx cancelled, and that is
+					// exactly when the clear is needed.
+					if _, cerr := t.Run(context.WithoutCancel(ctx), []string{"set-option", "-gqu", autoRestoreMarker}); cerr != nil {
+						log.Logf("restore: clear %s: %v — boot restore will not retry this server", autoRestoreMarker, cerr)
+					}
+				}
+			}()
 		}
 		// Anchor selection to before this server existed: snapshots
 		// written by the current server's own save hooks (the

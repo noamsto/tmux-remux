@@ -419,3 +419,23 @@ func (c *Client) SetPaneOption(ctx context.Context, pane, name, value string) er
 	_, err := c.Run(ctx, []string{"set-option", "-pq", "-t", pane, name, value})
 	return err
 }
+
+// GlobalOption reads a global user option with show-options -gqv. An unset
+// option is an empty value, not an error.
+//
+// Global options are not written to the user's config, so a fresh server
+// starts with none of them.
+func (c *Client) GlobalOption(ctx context.Context, name string) (string, error) {
+	out, err := c.Run(ctx, []string{"show-options", "-gqv", name})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// SetGlobalOption sets a global user option (tmux set-option -g). The -q flag
+// keeps it quiet, matching SetPaneOption.
+func (c *Client) SetGlobalOption(ctx context.Context, name, value string) error {
+	_, err := c.Run(ctx, []string{"set-option", "-gq", name, value})
+	return err
+}
