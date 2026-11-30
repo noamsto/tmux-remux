@@ -10,6 +10,7 @@ import (
 
 	"github.com/noamsto/tmux-remux/internal/snapshot"
 	"github.com/noamsto/tmux-remux/internal/store"
+	"github.com/noamsto/tmux-remux/pkg/tmux"
 )
 
 const dedupWindow = 2000 * time.Millisecond
@@ -59,6 +60,11 @@ func Capture(ctx context.Context, db *store.Store, a Args) (int64, error) {
 		a = resolved
 	}
 
+	a, mirror := attributeSession(a)
+	if mirror {
+		return 0, nil
+	}
+
 	// window-unlinked also fires on move-window, where the window survives under
 	// another session. When the closed entity's id is still in the post-close
 	// index nothing was lost, so drop it at the source rather than storing a row
@@ -67,18 +73,25 @@ func Capture(ctx context.Context, db *store.Store, a Args) (int64, error) {
 		return 0, nil
 	}
 
+	now := time.Now().UnixMilli()
+	cutoff := now - dedupWindow.Milliseconds()
+
 	// A lazytmux bridge mirror is left out of every snapshot (always
 	// reconstructible from its remote), so nothing inside one ever resolves.
 	// Same reasoning as above: drop it at the source. An unnamed session —
 	// after-kill-pane carries no hook_session_name — matches nothing and
 	// stays on the ordinary resolve path, where the snapshot diff finds no
-	// missing pane for a mirror and drops the event anyway.
+	// missing pane for a mirror and drops the event anyway. A mirror window's
+	// last pane exits before the window unlinks and was already recorded, so
+	// the window close also retracts those pane rows.
 	if a.Bridged[a.SessionName] {
+		if a.Kind == "window-unlinked" {
+			if err := retractWindowPanes(ctx, db, a.WindowID, cutoff); err != nil {
+				return 0, err
+			}
+		}
 		return 0, nil
 	}
-
-	now := time.Now().UnixMilli()
-	cutoff := now - dedupWindow.Milliseconds()
 
 	if a.Kind != "session-closed" {
 		evs, err := db.ListEvents(ctx, store.ListOpts{
@@ -103,7 +116,7 @@ func Capture(ctx context.Context, db *store.Store, a Args) (int64, error) {
 			return 0, err
 		}
 		for _, ev := range evs {
-			if ev.Ts >= cutoff && eventReferencesWindow(ev.ManifestJSON, a.SessionID, a.WindowID) {
+			if ev.Ts >= cutoff && eventReferencesWindowID(ev.ManifestJSON, a.WindowID) {
 				return 0, nil
 			}
 		}
@@ -143,6 +156,64 @@ func Capture(ctx context.Context, db *store.Store, a Args) (int64, error) {
 	return id, nil
 }
 
+// attributeSession replaces a pane-died event's session with the one that owns
+// its window in the post-close index. The pane-exited hook's #{session_name} is
+// resolved by tmux against an unrelated live session and its #{session_id} can
+// be empty, so the hook's values can't be trusted to say where the pane lived.
+// The second result reports a window that is a bridge mirror, whose closes are
+// never restorable. A window id live under several sessions is left alone.
+func attributeSession(a Args) (Args, bool) {
+	if a.Kind != "pane-died" || a.WindowID == "" {
+		return a, false
+	}
+	var owner *tmux.WindowRow
+	for i := range a.Index.Windows {
+		w := &a.Index.Windows[i]
+		if w.ID != a.WindowID {
+			continue
+		}
+		if owner != nil {
+			return a, false
+		}
+		owner = w
+	}
+	if owner == nil {
+		return a, false
+	}
+	if owner.BridgeHost != "" || owner.BridgePlaced {
+		return a, true
+	}
+	if owner.Session != a.SessionName {
+		a.SessionID = ""
+	}
+	a.SessionName = owner.Session
+	return a, false
+}
+
+// retractWindowPanes deletes recent pane-died rows for windowID regardless of
+// session. A bridged window's last pane exits before the window unlinks and is
+// filed under whatever session the hook named, so only the window id ties it
+// back.
+func retractWindowPanes(ctx context.Context, db *store.Store, windowID string, cutoff int64) error {
+	if windowID == "" {
+		return nil
+	}
+	evs, err := db.ListEvents(ctx, store.ListOpts{Kinds: []string{"pane-died"}, Limit: 50})
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for _, ev := range evs {
+		if ev.Ts >= cutoff && eventReferencesWindowID(ev.ManifestJSON, windowID) {
+			ids = append(ids, ev.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return db.DeleteEvents(ctx, ids)
+}
+
 // retractSuperseded deletes the inner-scope events this one subsumes. The
 // cascade checks above only look backwards, which never fires for the order
 // tmux actually produces: a window's last pane exits *before* the window
@@ -173,7 +244,10 @@ func retractSuperseded(ctx context.Context, db *store.Store, a Args, cutoff int6
 		if ev.Ts < cutoff {
 			continue
 		}
-		match := eventReferencesWindow(ev.ManifestJSON, a.SessionID, a.WindowID)
+		// A pane row's session is whatever the pane-exited hook named, which is
+		// unreliable once the window is gone, so a window close matches panes on
+		// the window id alone: ids are unique on a live server within the window.
+		match := eventReferencesWindowID(ev.ManifestJSON, a.WindowID)
 		if a.Kind == "session-closed" {
 			match = eventReferencesSession(ev.ManifestJSON, a.SessionID)
 		}
@@ -461,13 +535,10 @@ func eventReferencesSession(manifest, sessionID string) bool {
 	return e.SessionID == sessionID
 }
 
-func eventReferencesWindow(manifest, sessionID, windowID string) bool {
+func eventReferencesWindowID(manifest, windowID string) bool {
 	if windowID == "" {
 		return false
 	}
 	var e envelope
-	if json.Unmarshal([]byte(manifest), &e) != nil {
-		return false
-	}
-	return e.SessionID == sessionID && e.WindowID == windowID
+	return json.Unmarshal([]byte(manifest), &e) == nil && e.WindowID == windowID
 }

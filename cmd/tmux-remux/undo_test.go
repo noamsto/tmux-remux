@@ -727,3 +727,65 @@ func TestResolveEventPreRestartEvents(t *testing.T) {
 		}
 	})
 }
+
+func TestUndoOutcome(t *testing.T) {
+	discarded := []store.Event{{Ts: time.Now().UnixMilli(), Scope: "window"}}
+
+	t.Run("discard is informational", func(t *testing.T) {
+		msg, err := undoOutcome(undoTarget{Discarded: discarded}, nil, nil)
+		if err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if want := discardSummary(discarded, false); msg != want {
+			t.Errorf("msg = %q, want %q", msg, want)
+		}
+	})
+
+	t.Run("nothing to undo is informational", func(t *testing.T) {
+		msg, err := undoOutcome(undoTarget{}, nil, nil)
+		if err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if want := "nothing to undo — no recoverable close event"; msg != want {
+			t.Errorf("msg = %q, want %q", msg, want)
+		}
+	})
+
+	t.Run("restorable target says nothing before apply", func(t *testing.T) {
+		msg, err := undoOutcome(undoTarget{OK: true}, nil, nil)
+		if msg != "" || err != nil {
+			t.Errorf("got (%q, %v), want empty and nil", msg, err)
+		}
+	})
+
+	t.Run("apply error passes through", func(t *testing.T) {
+		boom := errors.New("boom")
+		if _, err := undoOutcome(undoTarget{OK: true}, boom, nil); !errors.Is(err, boom) {
+			t.Errorf("err = %v, want %v", err, boom)
+		}
+	})
+
+	t.Run("fatal restore failure stays an error", func(t *testing.T) {
+		cause := errors.New("split failed")
+		msg, err := undoOutcome(undoTarget{OK: true}, nil, []error{cause})
+		if err == nil || !strings.Contains(err.Error(), "restore failed, close event kept for retry") || !errors.Is(err, cause) {
+			t.Errorf("err = %v, want wrapped restore failure", err)
+		}
+		if msg != "" {
+			t.Errorf("msg = %q, want none", msg)
+		}
+	})
+}
+
+func TestInBridgeMirror(t *testing.T) {
+	rows := []tmux.SessionRow{{Name: "work"}, {Name: "remote-mirror", BridgeHost: "remote"}}
+	if !inBridgeMirror(rows, "remote-mirror") {
+		t.Error("press from a bridge mirror not detected")
+	}
+	if inBridgeMirror(rows, "work") {
+		t.Error("ordinary session flagged as a mirror")
+	}
+	if inBridgeMirror(rows, "") {
+		t.Error("empty session flagged as a mirror")
+	}
+}
