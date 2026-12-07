@@ -74,7 +74,7 @@ Options (set before `run '~/.tmux/plugins/tpm/tpm'`):
 | Option | Default | Meaning |
 |---|---|---|
 | `@tmux_remux_version` | `latest` | Pin a specific release tag instead of always fetching the newest. |
-| `@tmux_remux_auto_restore` | `on` | Set to `off` to skip `restore --auto` on tmux start (undo/save/picker binds still work). |
+| `@tmux_remux_auto_restore` | `on` | Set to `off` to skip `restore --auto` on tmux start (undo/save/picker binds still work). Runs once per tmux server, so reloading your config doesn't re-apply the boot snapshot; plain `tmux-remux restore` always restores. |
 
 The systemd/launchd save timer (see below) is not managed by the plugin — the
 tmux hooks above cover structural saves (new session, new window, detach,
@@ -99,7 +99,7 @@ Either way you get:
 
 - 8 tmux hooks for save + close-event capture
 - `prefix + u` (undo pop), `prefix + U` (close-event picker popup), `prefix + R` (snapshot picker popup), `prefix + Ctrl-s` (save now)
-- `run-shell -b 'tmux-remux restore --auto'` for auto-restore on tmux start
+- `run-shell -b 'tmux-remux restore --auto'` for auto-restore on tmux start — once per tmux server, so a config reload (`tmux source-file`) doesn't re-apply the boot snapshot; plain `tmux-remux restore` is unaffected
 
 [`examples/tmux.conf`](examples/tmux.conf) is that same fragment, checked in so you can read it before running it. It is **generated** — a test asserts it matches `tmux-remux triggers --tmux-version=3.8`, so edit `internal/triggers` rather than the file.
 
@@ -158,7 +158,7 @@ That's it. `tmux-remux save --reason=manual` to test, `tmux-remux list` to see w
 |---|---|
 | `tmux-remux save` | Snapshot the running server now (idempotent — skipped if nothing changed) |
 | `tmux-remux restore --auto` | Restore the newest snapshot from before the current server started (so saves made by the freshly started server never shadow the pre-shutdown state), filtered by smart filter |
-| `tmux-remux undo --pop` | Restore the most recent close event (pane / window / session) |
+| `tmux-remux undo --pop` | Restore the most recent close event (pane / window / session). With nothing to undo, or in a bridge mirror session (not snapshotted), it shows an informational message instead of failing |
 | `tmux-remux pick --kind=close` | Interactive picker over close events |
 | `tmux-remux pick --kind=snapshot` | Interactive picker over snapshot history (default) |
 | `tmux-remux capture-event KIND` | Record a close event (called from tmux hooks; not for direct use) |
