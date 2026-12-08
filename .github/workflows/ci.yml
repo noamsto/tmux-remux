@@ -20,7 +20,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: lazytmux
       - run: nix develop --command go test -tags=integration -race ./...
@@ -46,7 +46,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: lazytmux
       - run: nix develop --command nilaway -test=false -include-pkgs=github.com/noamsto/tmux-remux ./...
@@ -59,7 +59,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: lazytmux
       - run: nix build .
