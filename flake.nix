@@ -151,7 +151,7 @@
             version = releaseVersion;
             src = ./.;
             ldflags = ["-s" "-w" "-X main.Version=${releaseVersion}"];
-            vendorHash = "sha256-avlmlvD+IOFH8/CEDKdlfrch3lvOv1qtHHxLMyWIbj0=";
+            vendorHash = "sha256-HFlt7fMjEFYSJutTqwBQ2q96yBak1KG0ZlMSy1I8EHc=";
             subPackages = ["cmd/tmux-remux"];
             doCheck = true;
             meta = {
